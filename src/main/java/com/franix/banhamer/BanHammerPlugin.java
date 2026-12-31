@@ -7,26 +7,29 @@ import org.bukkit.NamespacedKey;
 import org.bukkit.Sound;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
-import org.bukkit.entity.Entity;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
-import org.bukkit.event.entity.EntityDamageByEntityEvent;
+import org.bukkit.event.player.PlayerInteractEntityEvent;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.plugin.java.JavaPlugin;
 
+import java.util.HashMap;
+import java.util.UUID;
+
 public class BanHammerPlugin extends JavaPlugin implements Listener {
 
     private NamespacedKey banHammerKey;
+    
+    // Кулдаун, чтобы случайно не забанить кого-то дважды
+    private final HashMap<UUID, Long> cooldowns = new HashMap<>();
+    private static final long COOLDOWN_MS = 2000; // 2 секунды
 
     @Override
     public void onEnable() {
-        // Создаём и сохраняем конфиг по умолчанию
         saveDefaultConfig();
-        
-        // Создаём уникальный ключ для метки банхаммера
         banHammerKey = new NamespacedKey(this, "is_ban_hammer");
         getServer().getPluginManager().registerEvents(this, this);
         getLogger().info("§6§l[Flowersssun-banhamer] §aПлагин активирован!");
@@ -49,70 +52,76 @@ public class BanHammerPlugin extends JavaPlugin implements Listener {
             return true;
         }
 
-        // Создаём булаву
         ItemStack hammer = new ItemStack(Material.MACE);
         ItemMeta meta = hammer.getItemMeta();
         
         if (meta != null) {
             meta.setDisplayName("§c§l☠ Банхаммер ☠");
-            // Добавляем скрытую метку, чтобы отличать его от обычной булавы
             meta.getPersistentDataContainer().set(banHammerKey, PersistentDataType.BYTE, (byte) 1);
             hammer.setItemMeta(meta);
         }
 
-        // Выдаём игроку
         player.getInventory().addItem(hammer);
         player.sendMessage("§6§l[Банхаммер] §aВы получили свой инструмент правосудия!");
+        player.sendMessage("§7Наведите булаву на игрока и нажмите §eПКМ §7для наказания.");
         
         return true;
     }
 
     @EventHandler
-    public void onPlayerHit(EntityDamageByEntityEvent event) {
-        // Проверяем, что ударил игрок
-        if (!(event.getDamager() instanceof Player damager)) return;
+    public void onPlayerInteract(PlayerInteractEntityEvent event) {
+        // Проверяем, что кликнул игрок
+        if (!(event.getRightClicked() instanceof Player target)) return;
         
-        // Проверяем, что удар получен другим игроком
-        if (!(event.getEntity() instanceof Player target)) return;
+        Player damager = event.getPlayer();
 
-        // Получаем предмет в главной руке ударившего
+        // Получаем предмет в главной руке
         ItemStack item = damager.getInventory().getItemInMainHand();
         
         // Проверяем, есть ли у предмета метка банхаммера
-        if (item.hasItemMeta()) {
-            Byte isHammer = item.getItemMeta().getPersistentDataContainer().get(banHammerKey, PersistentDataType.BYTE);
-            
-            if (isHammer != null && isHammer == 1) {
-                // ЭТО БАНХАММЕР!
-                
-                // 1. Отменяем урон (чтобы игрок не умер, а просто был наказан)
-                event.setCancelled(true);
+        if (!item.hasItemMeta()) return;
+        
+        Byte isHammer = item.getItemMeta().getPersistentDataContainer().get(banHammerKey, PersistentDataType.BYTE);
+        if (isHammer == null || isHammer != 1) return;
 
-                // 2. Получаем никнейм цели
-                String targetName = target.getName();
+        // Проверка кулдауна
+        long now = System.currentTimeMillis();
+        Long lastUse = cooldowns.get(damager.getUniqueId());
+        if (lastUse != null && now - lastUse < COOLDOWN_MS) {
+            long remaining = (COOLDOWN_MS - (now - lastUse)) / 1000;
+            damager.sendMessage("§c[Банхаммер] §7Подождите ещё §e" + remaining + " сек§7.");
+            return;
+        }
+        cooldowns.put(damager.getUniqueId(), now);
 
-                // 3. Читаем команду из конфига и заменяем {player} на никнейм
-                String rawCommand = getConfig().getString("ban-command", "ban {player} Нарушение правил");
-                String finalCommand = rawCommand.replace("{player}", targetName);
+        // ЭТО БАНХАММЕР! Отменяем стандартное взаимодействие
+        event.setCancelled(true);
 
-                // 4. Выполняем команду от имени консоли
-                Bukkit.dispatchCommand(Bukkit.getConsoleSender(), finalCommand);
+        // Получаем никнейм цели
+        String targetName = target.getName();
 
-                // 5. Отправляем сообщение админу (с поддержкой цветов & и плейсхолдера)
-                String rawMessage = getConfig().getString("success-message", "&6[Банхаммер] &aИгрок &e{player} &aнаказан!");
-                String finalMessage = ChatColor.translateAlternateColorCodes('&', rawMessage).replace("{player}", targetName);
-                damager.sendMessage(finalMessage);
+        // Читаем команду из конфига и заменяем {player}
+        String rawCommand = getConfig().getString("ban-command", "ban {player} Нарушение правил");
+        String finalCommand = rawCommand.replace("{player}", targetName);
 
-                // 6. Проигрываем звук (если указан в конфиге)
-                String soundName = getConfig().getString("success-sound", "");
-                if (!soundName.isEmpty()) {
-                    try {
-                        Sound sound = Sound.valueOf(soundName.toUpperCase());
-                        damager.playSound(damager.getLocation(), sound, 1.0f, 1.0f);
-                    } catch (IllegalArgumentException e) {
-                        getLogger().warning("Неверное название звука в конфиге: " + soundName);
-                    }
-                }
+        // Выполняем команду от имени консоли
+        Bukkit.dispatchCommand(Bukkit.getConsoleSender(), finalCommand);
+
+        // Отправляем сообщение админу
+        String rawMessage = getConfig().getString("success-message", "&6[Банхаммер] &aИгрок &e{player} &aнаказан!");
+        String finalMessage = ChatColor.translateAlternateColorCodes('&', rawMessage).replace("{player}", targetName);
+        damager.sendMessage(finalMessage);
+
+        // Проигрываем звук
+        String soundName = getConfig().getString("success-sound", "");
+        if (!soundName.isEmpty()) {
+            try {
+                Sound sound = Sound.valueOf(soundName.toUpperCase());
+                damager.playSound(damager.getLocation(), sound, 1.0f, 1.0f);
+                // Также проигрываем звук жертве (чтобы было эффектнее)
+                target.playSound(target.getLocation(), Sound.ENTITY_WARDEN_ATTACK_IMPACT, 1.0f, 0.5f);
+            } catch (IllegalArgumentException e) {
+                getLogger().warning("Неверное название звука в конфиге: " + soundName);
             }
         }
     }
