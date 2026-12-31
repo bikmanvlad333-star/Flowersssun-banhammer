@@ -10,22 +10,16 @@ import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
+import org.bukkit.event.entity.EntityDamageByEntityEvent;
 import org.bukkit.event.player.PlayerInteractEntityEvent;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.plugin.java.JavaPlugin;
 
-import java.util.HashMap;
-import java.util.UUID;
-
 public class BanHammerPlugin extends JavaPlugin implements Listener {
 
     private NamespacedKey banHammerKey;
-    
-    // Кулдаун, чтобы случайно не забанить кого-то дважды
-    private final HashMap<UUID, Long> cooldowns = new HashMap<>();
-    private static final long COOLDOWN_MS = 2000; // 2 секунды
 
     @Override
     public void onEnable() {
@@ -63,41 +57,54 @@ public class BanHammerPlugin extends JavaPlugin implements Listener {
 
         player.getInventory().addItem(hammer);
         player.sendMessage("§6§l[Банхаммер] §aВы получили свой инструмент правосудия!");
-        player.sendMessage("§7Наведите булаву на игрока и нажмите §eПКМ §7для наказания.");
+        player.sendMessage("§7Наведите булаву на игрока и нажмите §eЛКМ §7или §eПКМ §7для наказания.");
         
         return true;
     }
 
+    // ================= ЛКМ (удар) =================
+    @EventHandler
+    public void onPlayerHit(EntityDamageByEntityEvent event) {
+        if (!(event.getDamager() instanceof Player damager)) return;
+        if (!(event.getEntity() instanceof Player target)) return;
+
+        ItemStack item = damager.getInventory().getItemInMainHand();
+        if (!isBanHammer(item)) return;
+
+        // Отменяем урон (игрок не умрёт, а будет наказан)
+        event.setCancelled(true);
+
+        // Применяем наказание
+        punishPlayer(damager, target);
+    }
+
+    // ================= ПКМ (правый клик) =================
     @EventHandler
     public void onPlayerInteract(PlayerInteractEntityEvent event) {
-        // Проверяем, что кликнул игрок
         if (!(event.getRightClicked() instanceof Player target)) return;
         
         Player damager = event.getPlayer();
-
-        // Получаем предмет в главной руке
         ItemStack item = damager.getInventory().getItemInMainHand();
-        
-        // Проверяем, есть ли у предмета метка банхаммера
-        if (!item.hasItemMeta()) return;
-        
-        Byte isHammer = item.getItemMeta().getPersistentDataContainer().get(banHammerKey, PersistentDataType.BYTE);
-        if (isHammer == null || isHammer != 1) return;
+        if (!isBanHammer(item)) return;
 
-        // Проверка кулдауна
-        long now = System.currentTimeMillis();
-        Long lastUse = cooldowns.get(damager.getUniqueId());
-        if (lastUse != null && now - lastUse < COOLDOWN_MS) {
-            long remaining = (COOLDOWN_MS - (now - lastUse)) / 1000;
-            damager.sendMessage("§c[Банхаммер] §7Подождите ещё §e" + remaining + " сек§7.");
-            return;
-        }
-        cooldowns.put(damager.getUniqueId(), now);
-
-        // ЭТО БАНХАММЕР! Отменяем стандартное взаимодействие
+        // Отменяем стандартное взаимодействие
         event.setCancelled(true);
 
-        // Получаем никнейм цели
+        // Применяем наказание
+        punishPlayer(damager, target);
+    }
+
+    // ================= Проверка предмета =================
+    private boolean isBanHammer(ItemStack item) {
+        if (item == null || item.getType() != Material.MACE) return false;
+        if (!item.hasItemMeta()) return false;
+        
+        Byte isHammer = item.getItemMeta().getPersistentDataContainer().get(banHammerKey, PersistentDataType.BYTE);
+        return isHammer != null && isHammer == 1;
+    }
+
+    // ================= Общая логика наказания =================
+    private void punishPlayer(Player damager, Player target) {
         String targetName = target.getName();
 
         // Читаем команду из конфига и заменяем {player}
@@ -118,7 +125,6 @@ public class BanHammerPlugin extends JavaPlugin implements Listener {
             try {
                 Sound sound = Sound.valueOf(soundName.toUpperCase());
                 damager.playSound(damager.getLocation(), sound, 1.0f, 1.0f);
-                // Также проигрываем звук жертве (чтобы было эффектнее)
                 target.playSound(target.getLocation(), Sound.ENTITY_WARDEN_ATTACK_IMPACT, 1.0f, 0.5f);
             } catch (IllegalArgumentException e) {
                 getLogger().warning("Неверное название звука в конфиге: " + soundName);
