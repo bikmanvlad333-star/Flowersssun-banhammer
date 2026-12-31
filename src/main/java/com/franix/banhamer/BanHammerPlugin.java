@@ -7,19 +7,30 @@ import org.bukkit.NamespacedKey;
 import org.bukkit.Sound;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
+import org.bukkit.entity.Entity;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
-import org.bukkit.event.entity.EntityDamageByEntityEvent;
+import org.bukkit.event.player.PlayerAnimationEvent;
+import org.bukkit.event.player.PlayerAnimationType;
 import org.bukkit.event.player.PlayerInteractEntityEvent;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.plugin.java.JavaPlugin;
+import org.bukkit.util.RayTraceResult;
+import org.bukkit.util.Vector;
+
+import java.util.HashMap;
+import java.util.UUID;
 
 public class BanHammerPlugin extends JavaPlugin implements Listener {
 
     private NamespacedKey banHammerKey;
+    
+    // Микро-кулдаун только для ПКМ (чтобы избежать двойного срабатывания)
+    private final HashMap<UUID, Long> rClickCooldowns = new HashMap<>();
+    private static final long RCLICK_COOLDOWN_MS = 200; // 200мс
 
     @Override
     public void onEnable() {
@@ -62,17 +73,19 @@ public class BanHammerPlugin extends JavaPlugin implements Listener {
         return true;
     }
 
-    // ================= ЛКМ (удар) =================
+    // ================= ЛКМ (взмах рукой) =================
     @EventHandler
-    public void onPlayerHit(EntityDamageByEntityEvent event) {
-        if (!(event.getDamager() instanceof Player damager)) return;
-        if (!(event.getEntity() instanceof Player target)) return;
-
+    public void onArmSwing(PlayerAnimationEvent event) {
+        // Проверяем, что это именно взмах рукой (ЛКМ)
+        if (event.getAnimationType() != PlayerAnimationType.ARM_SWING) return;
+        
+        Player damager = event.getPlayer();
         ItemStack item = damager.getInventory().getItemInMainHand();
         if (!isBanHammer(item)) return;
 
-        // Отменяем урон (игрок не умрёт, а будет наказан)
-        event.setCancelled(true);
+        // Получаем игрока, на которого смотрит админ (до 5 блоков)
+        Player target = getTargetPlayer(damager);
+        if (target == null) return;
 
         // Применяем наказание
         punishPlayer(damager, target);
@@ -87,11 +100,31 @@ public class BanHammerPlugin extends JavaPlugin implements Listener {
         ItemStack item = damager.getInventory().getItemInMainHand();
         if (!isBanHammer(item)) return;
 
+        // Микро-кулдаун для ПКМ (чтобы избежать двойного срабатывания в креативе)
+        long now = System.currentTimeMillis();
+        Long lastClick = rClickCooldowns.get(damager.getUniqueId());
+        if (lastClick != null && now - lastClick < RCLICK_COOLDOWN_MS) {
+            return; // Игнорируем повторный клик
+        }
+        rClickCooldowns.put(damager.getUniqueId(), now);
+
         // Отменяем стандартное взаимодействие
         event.setCancelled(true);
 
         // Применяем наказание
         punishPlayer(damager, target);
+    }
+
+    // ================= Получение игрока, на которого смотрит админ =================
+    private Player getTargetPlayer(Player player) {
+        // Используем RayTrace для определения, на кого смотрит игрок
+        RayTraceResult result = player.rayTraceEntities(5, false);
+        
+        if (result != null && result.getHitEntity() instanceof Player target) {
+            return target;
+        }
+        
+        return null;
     }
 
     // ================= Проверка предмета =================
