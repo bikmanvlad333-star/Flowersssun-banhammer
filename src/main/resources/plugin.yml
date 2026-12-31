@@ -1,0 +1,17 @@
+name: Flowersssun-banhamer
+version: ${project.version}
+main: com.franix.banhamer.BanHammerPlugin
+api-version: '1.21'
+author: Franix
+description: Выдаёт булаву, которая банит игроков при ударе
+
+commands:
+  banhamer:
+    description: Получить банхаммер
+    usage: /banhamer
+    permission: banhamer.use
+
+permissions:
+  banhamer.use:
+    description: Разрешение на использование команды /banhamer и банхаммера
+    default: op
