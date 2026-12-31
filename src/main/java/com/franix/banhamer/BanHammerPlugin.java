@@ -1,8 +1,10 @@
 package com.franix.banhamer;
 
 import org.bukkit.Bukkit;
+import org.bukkit.ChatColor;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
+import org.bukkit.Sound;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Entity;
@@ -21,6 +23,9 @@ public class BanHammerPlugin extends JavaPlugin implements Listener {
 
     @Override
     public void onEnable() {
+        // Создаём и сохраняем конфиг по умолчанию
+        saveDefaultConfig();
+        
         // Создаём уникальный ключ для метки банхаммера
         banHammerKey = new NamespacedKey(this, "is_ban_hammer");
         getServer().getPluginManager().registerEvents(this, this);
@@ -80,23 +85,34 @@ public class BanHammerPlugin extends JavaPlugin implements Listener {
             if (isHammer != null && isHammer == 1) {
                 // ЭТО БАНХАММЕР!
                 
-                // Отменяем урон (чтобы игрок не умер, а просто был забанен)
+                // 1. Отменяем урон (чтобы игрок не умер, а просто был наказан)
                 event.setCancelled(true);
 
-                // Имя цели
+                // 2. Получаем никнейм цели
                 String targetName = target.getName();
 
-                // Выполняем команду бана от имени консоли
-                // Можно добавить причину, например: "ban <ник> Использование банхаммера"
-                String banCommand = "ban " + targetName + " §cИспользование банхаммера";
-                
-                Bukkit.dispatchCommand(Bukkit.getConsoleSender(), banCommand);
+                // 3. Читаем команду из конфига и заменяем {player} на никнейм
+                String rawCommand = getConfig().getString("ban-command", "ban {player} Нарушение правил");
+                String finalCommand = rawCommand.replace("{player}", targetName);
 
-                // Сообщения
-                damager.sendMessage("§6§l[Банхаммер] §aИгрок §e" + targetName + " §aбыл успешно забанен!");
-                
-                // (Опционально) сообщение в чат, что админ забанил игрока
-                // Bukkit.broadcastMessage("§c§l[!] §e" + damager.getName() + " §cзабанил игрока §e" + targetName + " §cс помощью Банхаммера!");
+                // 4. Выполняем команду от имени консоли
+                Bukkit.dispatchCommand(Bukkit.getConsoleSender(), finalCommand);
+
+                // 5. Отправляем сообщение админу (с поддержкой цветов & и плейсхолдера)
+                String rawMessage = getConfig().getString("success-message", "&6[Банхаммер] &aИгрок &e{player} &aнаказан!");
+                String finalMessage = ChatColor.translateAlternateColorCodes('&', rawMessage).replace("{player}", targetName);
+                damager.sendMessage(finalMessage);
+
+                // 6. Проигрываем звук (если указан в конфиге)
+                String soundName = getConfig().getString("success-sound", "");
+                if (!soundName.isEmpty()) {
+                    try {
+                        Sound sound = Sound.valueOf(soundName.toUpperCase());
+                        damager.playSound(damager.getLocation(), sound, 1.0f, 1.0f);
+                    } catch (IllegalArgumentException e) {
+                        getLogger().warning("Неверное название звука в конфиге: " + soundName);
+                    }
+                }
             }
         }
     }
